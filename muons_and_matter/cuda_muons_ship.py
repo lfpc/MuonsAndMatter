@@ -1,9 +1,12 @@
+import os
+# Must be set before importing torch/numpy: OpenMP reads it once at load time. Otherwise torch's OpenMP
+# threads are alive when the field-simulation Pool forks, and snoopy's OpenMP code deadlocks in the workers.
+os.environ["OMP_NUM_THREADS"] = "1"
 import time
 import numpy as np
 import pickle
 import torch
 import h5py
-import os
 from lib.ship_muon_shield import get_design_from_params, get_field
 import lib.reference_designs.params as params_lib
 from cuda_muons import set_environment, propagate_muons_with_cuda
@@ -224,6 +227,10 @@ def run_from_params(
         # Huge plane (|x|, |y| < 10 m, where the kernel kills muons anyway) so that no muon is cut here
         planes = [{'dz': 0.0001, 'dx': 20.0, 'dy': 20.0, 'position': z_transition}] + planes
 
+    # The muons stay on the GPU between the planes, where they are selected: only the selected ones are copied back.
+    # The weights are not used by the kernel, so they stay on the CPU (selected with the mask copied to the host).
+    muons_charge = muons_charge.to(device)
+
     use_symmetry_stage = use_symmetry
     for i, plane in enumerate(planes):
         is_transition = environment_spectrometer is not None and i == 0
@@ -245,23 +252,28 @@ def run_from_params(
             use_symmetry_stage,
             seed + i,  # different random numbers for each plane
             device,
+            to_cpu=False,
         )
 
         if plane is not None:
-            in_sens_plane = (
-                (out_position[:, 0].abs() < plane['dx'] / 2)
-                & (out_position[:, 1].abs() < plane['dy'] / 2)
-                & (out_position[:, 2] >= (plane['position'] - plane['dz'] / 2))
-            )
-            print(f"Plane {i} (Z={plane['position']}): {in_sens_plane.sum().item()} muons remaining.")
+            # Built in place and without abs(), to avoid float temporaries as large as the muon sample on the GPU
+            in_sens_plane = out_position[:, 2] >= (plane['position'] - plane['dz'] / 2)
+            in_sens_plane &= out_position[:, 0] < plane['dx'] / 2
+            in_sens_plane &= out_position[:, 0] > -plane['dx'] / 2
+            in_sens_plane &= out_position[:, 1] < plane['dy'] / 2
+            in_sens_plane &= out_position[:, 1] > -plane['dy'] / 2
+            # Indices of the selected muons: counts them without in_sens_plane.sum(), which makes an int64 copy of the mask
+            selected = in_sens_plane.nonzero().squeeze(1)
+            print(f"Plane {i} (Z={plane['position']}): {selected.numel()} muons remaining.")
             if return_all or is_transition:
-                out_momenta[~in_sens_plane] = 0.0
+                out_momenta.masked_fill_(~in_sens_plane.unsqueeze(1), 0.0)  # no int64 index of the muons, unlike out_momenta[~mask] = 0
             else:
-                out_momenta = out_momenta[in_sens_plane]
-                out_position = out_position[in_sens_plane]
-                muons_charge = muons_charge[in_sens_plane]
+                out_momenta = out_momenta[selected]
+                out_position = out_position[selected]
+                muons_charge = muons_charge[selected]
                 if weights is not None:
-                    weights = weights[in_sens_plane]
+                    weights = weights[selected.cpu()]
+            del in_sens_plane, selected
 
         # Feed outputs as inputs for the next plane
         muons_positions = out_position
@@ -290,8 +302,9 @@ def run_from_params(
 
     if save_dir is not None:
         t1 = time.time()
-        with open(save_dir, 'wb') as f:
-            pickle.dump(output, f)
+        with h5py.File(save_dir, 'w') as f:
+            for key, value in output.items():
+                f.create_dataset(key, data=value.numpy())
         print(f"Data saved to {save_dir}, took {time.time() - t1:.2f} seconds.")
     return output
 
@@ -325,7 +338,7 @@ if __name__ == '__main__':
     parser.add_argument('-plot_data', action='store_true', help='Plot histograms')
     parser.add_argument('-SND', action='store_true', help='Use SND detector geometry')
     parser.add_argument('-diluted_iron', action='store_true', help='Use diluted field map')
-    parser.add_argument('-params', type=str, default='tokanut_v5',
+    parser.add_argument('-params', type=str, default='TRY6',
                         help='Magnet parameters: name or file path. '
                         f"Available: {', '.join(params_lib.params.keys())}. 'test' = manual input.")
     parser.add_argument('-seed', type=int, default=0,
@@ -334,8 +347,8 @@ if __name__ == '__main__':
                         help='GPU index to use')
     parser.add_argument('-NI_from_B', action='store_true', help='Derive NI from B')
     parser.add_argument('--save_dir', type=str, default=None,
-                        help='If provided, save output to this path (pickle file), '
-                             'e.g. data/outputs/outputs_cuda.pkl.')
+                        help='If provided, save output to this path (HDF5 file, one dataset per variable), '
+                             'e.g. data/outputs/outputs_cuda.h5.')
     args = parser.parse_args()
     if args.field_mode == 'read_file' and args.field_file is None:
         parser.error("-field_mode read_file requires -field_file")
