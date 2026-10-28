@@ -73,8 +73,11 @@ G4VPhysicalVolume *GDetectorConstruction::Construct() {
     G4NistManager* nist = G4NistManager::Instance();
     
 
-    // Define the world material
-    G4Material* worldMaterial = nist->FindOrBuildMaterial("G4_AIR");
+    // Define the world material: air, or vacuum (G4_Galactic) if "world_vacuum" is true (e.g. to compare with
+    // cuda_muons, which treats the air as vacuum). The sensitive films are made of the same material.
+    const G4String airName = detectorData.get("world_vacuum", false).asBool() ? "G4_Galactic" : "G4_AIR";
+    G4Material* worldMaterial = nist->FindOrBuildMaterial(airName);
+    std::cout << "World material: " << airName << "\n";
     // Get the world size from the JSON variable
     G4double worldSizeX = detectorData["worldSizeX"].asDouble() * m;
     G4double worldSizeY = detectorData["worldSizeY"].asDouble() * m;
@@ -241,7 +244,7 @@ G4VPhysicalVolume *GDetectorConstruction::Construct() {
         int idx_plane = 0;
         const Json::Value& sensitiveFilm = detectorData["sensitive_film"];
         if (!sensitiveFilm.isArray()) {
-            G4Material* air = nist->FindOrBuildMaterial("G4_AIR");
+            G4Material* air = nist->FindOrBuildMaterial(airName);
 
             double dz = sensitiveFilm["dz"].asDouble() * m;
             double dx = sensitiveFilm["dx"].asDouble() * m;
@@ -261,7 +264,7 @@ G4VPhysicalVolume *GDetectorConstruction::Construct() {
             std::cout<<"Sensitive film placed at "<< z_center / cm << ".\n";
         }
         else{
-            G4Material* air = nist->FindOrBuildMaterial("G4_AIR");
+            G4Material* air = nist->FindOrBuildMaterial(airName);
             G4SDManager* sdManager = G4SDManager::GetSDMpointer();
             int n_planes = sensitiveFilm.size();
 

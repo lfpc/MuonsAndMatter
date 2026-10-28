@@ -278,7 +278,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run muon simulations with specified number of muons.", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument('--output_filename', type=str, default='histograms_comparison.png', help='Output filename for the histogram plot')
     parser.add_argument('--file_name_1', type=str, help='Path to GEANT4 HDF5 file', default='../data/outputs/results/final_concatenated_results.h5')
-    parser.add_argument('--file_name_2', type=str, help='Path to CUDA pickle file', default =  '../data/outputs/outputs_cuda.pkl')
+    parser.add_argument('--file_name_2', type=str, help='Path to CUDA HDF5 (or legacy pickle) file', default='../data/outputs/outputs_cuda.h5')
     parser.add_argument('--density', action='store_true', help='Plot histograms with density normalization')
     parser.add_argument('--filter_p', type=float, nargs=2, default=[0.0, 500.0], help='Thresholds to filter muons by min_p <= |P| <= max_p')
     parser.add_argument('--sens_plane', action='store_true', help='Apply sensitive plane cut (|x|<2, |y|<3)')

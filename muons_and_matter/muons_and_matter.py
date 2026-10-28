@@ -26,6 +26,7 @@ def run(muons,
     use_diluted = False,
     SND = False,
     minimum_hits = 1,
+    world_vacuum = False,
     kwargs_plot = {}):
     """
     Simulates the passage of muons through the muon shield and collects the resulting data.
@@ -56,6 +57,8 @@ def run(muons,
     NI_from_B (bool, optional): Calculate current from the magnetic field (B_goal). Defaults to True.
     use_diluted (bool, optional): Use diluted iron configuration. Defaults to False.
     SND (bool, optional): Implement SND (if there is space). Defaults to False.
+    world_vacuum (bool, optional): Vacuum (G4_Galactic) instead of air (G4_AIR) as the world material (and of the
+                    sensitive films), e.g. to compare with cuda_muons, which treats the air as vacuum. Defaults to False.
     kwargs_plot (dict, optional): Additional keyword arguments for plotting.
     
     Returns:
@@ -82,6 +85,7 @@ def run(muons,
 
     detector["store_primary"] = sensitive_film_params is None or keep_tracks_of_hits
     detector["store_all"] = False
+    detector["world_vacuum"] = world_vacuum
     if muons.shape[-1] == 8: px,py,pz,x,y,z,charge,weights = muons.T
     else: px,py,pz,x,y,z,charge = muons.T
     
@@ -150,6 +154,32 @@ def run(muons,
     print('LENGTH:', length)
     if return_cost: return muon_data, cost
     else: return muon_data
+
+
+HIT_COLUMNS = ['px', 'py', 'pz', 'x', 'y', 'z', 'pdg_id', 'weight']
+
+def save_results_h5(results, path):
+    """Save the simulation output to an HDF5 file, one dataset per variable.
+
+    A 2D array (one row per muon: [px, py, pz, x, y, z, pdg_id, (weight)]) is saved column by column.
+    A list of dicts (one per muon, with one entry per hit or step) is concatenated over muons; the dataset
+    'muon_index' gives the muon each entry belongs to, and per-muon scalars (e.g. 'weight') are saved
+    with one value per muon.
+    """
+    with h5py.File(path, 'w') as f:
+        if isinstance(results, np.ndarray) and results.ndim == 2:
+            for i in range(results.shape[1]):
+                f.create_dataset(HIT_COLUMNS[i], data=results[:, i])
+        elif len(results) == 0:
+            for key in HIT_COLUMNS:
+                f.create_dataset(key, data=np.zeros(0))
+        else:
+            for key in results[0]:
+                values = [np.asarray(dd[key]) for dd in results]
+                if values[0].ndim == 0: f.create_dataset(key, data=np.stack(values))
+                else: f.create_dataset(key, data=np.concatenate(values))
+            n_entries = [len(np.asarray(dd['px'])) for dd in results]
+            f.create_dataset('muon_index', data=np.repeat(np.arange(len(results)), n_entries))
 
 
 
@@ -300,26 +330,24 @@ if __name__ == '__main__':
         all_results += [resulting_data]
     try: all_results = np.concatenate(all_results, axis=0)
     except: all_results = []
-    try: 
-        print('Data Shape', all_results.shape)
-        print('n_hits', all_results[:,7].sum())
-    except: 
-        print('Data Shape', len(all_results))
-        print('Input Shape', len(data))
-        n_hits = 0
-        for dd in all_results:
-            n_hits += np.mean(dd['weight'])
-        print('n_hits', n_hits)
-    if data.shape[1] > 7: print('n_input', data[:,7].sum())
-
-    print(f"Cost = {cost} CHF")
     if args.save_data:
         try: tag = f"{args.params.split('/')[-2]}_{args.f.split('/')[-1].split('.')[0]}"
         except: tag = f"{args.params}_{args.f.split('/')[-1].split('.')[0]}"
-        data_file = f"data/outputs/output_{tag}.pkl"
-        with open(data_file, "wb") as f:
-            pickle.dump(all_results, f)
+        data_file = f"data/outputs/output_{tag}.h5"
+        save_results_h5(all_results, data_file)
         print("Data saved to ", data_file)
+
+    # Summary (after saving, so that a problem here never loses the simulation); weighted only if there are weights
+    if isinstance(all_results, np.ndarray) and all_results.ndim == 2:
+        print('Data Shape', all_results.shape)
+        print('n_hits', all_results[:, 7].sum() if all_results.shape[1] > 7 else len(all_results))
+    else:
+        print('Data Shape', len(all_results))
+        print('n_hits', sum(np.mean(dd['weight']) for dd in all_results))
+    print('Input Shape', len(data))
+    if data.shape[1] > 7: print('n_input', data[:,7].sum())
+
+    print(f"Cost = {cost} CHF")
     if args.plot_magnet:
         if args.field_mode != 'uniform': 
             with h5py.File(args.field_file, 'r') as f:

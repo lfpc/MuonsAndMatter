@@ -97,13 +97,13 @@ Muons are split over `--c` CPU processes (default 45: adapt to your machine). Ma
 | `-field_file` | Field map file (read or written, default `data/outputs/fields_mm.h5`) |
 | `-SC_mag`, `-use_B_goal`, `-diluted_iron` | Hybrid magnets, current from the target field (FEM), diluted iron |
 | `-remove_cavern`, `-remove_target`, `-SND`, `-decay_vessel` | Geometry options |
-| `-save_data` | Save the hits to `data/outputs/output_<tag>.pkl` |
+| `-save_data` | Save the hits to `data/outputs/output_<tag>.h5` (one dataset per variable: `px, py, pz, x, y, z, pdg_id, weight`) |
 | `-plot_magnet` | Plot the shield and the muon tracks |
 
 ### GPU (cuda_muons) with the same detector
 
 ```bash
-python3 muons_and_matter/cuda_muons_ship.py -params tokanut_v5 -field_mode uniform --save_dir data/outputs/outputs_cuda.pkl
+python3 muons_and_matter/cuda_muons_ship.py -params tokanut_v5 -field_mode uniform --save_dir data/outputs/outputs_cuda.h5
 ```
 
 | Option | Meaning |
@@ -115,7 +115,7 @@ python3 muons_and_matter/cuda_muons_ship.py -params tokanut_v5 -field_mode unifo
 | `-NI_from_B`, `-diluted_iron`, `-SND`, `-remove_cavern`, `-expanded_sens_plane` | Same meaning as for Geant4 |
 | `-seed` | Random seed (plane `i` uses `seed + i`; `-1` = random) |
 | `--n_steps` | Maximum number of steps per plane (default 5000) |
-| `--save_dir` | Save the output (pickle) to this path; nothing is saved by default |
+| `--save_dir` | Save the output (HDF5, same datasets as Geant4) to this path; nothing is saved by default |
 | `--gpu` | GPU index |
 
 From Python: `cuda_muons_ship.run_from_params(params, muons, sensitive_plane=..., field_mode=..., ...)` returns a
